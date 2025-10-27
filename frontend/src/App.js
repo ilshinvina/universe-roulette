@@ -1,0 +1,466 @@
+import React, { useState, useEffect } from 'react';
+import io from 'socket.io-client';
+import './App.css';
+import RouletteWheel from './components/RouletteWheel';
+
+const socket = io('http://localhost:6001');
+
+function App() {
+  const [currentView, setCurrentView] = useState('start');
+  const [sessionId, setSessionId] = useState(null);
+  const [sessionData, setSessionData] = useState(null);
+  
+  const [startDateTime, setStartDateTime] = useState('');
+  const [previousResults, setPreviousResults] = useState([]);
+  
+  const [userProfile, setUserProfile] = useState({
+    feeling: 5,
+    luckyWord: '',
+    luckyNumber: '',
+    luckyColor: 'blue'
+  });
+  
+  const [prediction, setPrediction] = useState(null);
+  const [actualNumber, setActualNumber] = useState('');
+  const [result, setResult] = useState(null);
+  const [stats, setStats] = useState(null);
+  const [heatmap, setHeatmap] = useState([]);
+  const [spinning, setSpinning] = useState(false);
+
+  useEffect(() => {
+    fetch('http://localhost:6001/api/stats')
+      .then(res => res.json())
+      .then(data => setStats(data))
+      .catch(err => console.error('Stats error:', err));
+
+    socket.on('session:created', (data) => {
+      setSessionId(data.sessionId);
+      setSessionData(data.session);
+      setCurrentView('game');
+      console.log('세션 생성됨:', data.sessionId);
+    });
+
+    socket.on('prediction:result', (data) => {
+      setPrediction(data);
+    });
+
+    socket.on('result:recorded', (data) => {
+      setSessionData(prev => ({ ...prev, ...data.stats }));
+      alert(data.isHit ? '🎉 적중! 대박!' : '😅 아쉽네요!');
+    });
+
+    socket.on('spin:result', (data) => {
+      setResult(data);
+      setSpinning(false);
+    });
+
+    socket.on('stats:update', (data) => {
+      setStats(prev => ({ ...prev, ...data }));
+    });
+
+    return () => {
+      socket.off('session:created');
+      socket.off('prediction:result');
+      socket.off('result:recorded');
+      socket.off('spin:result');
+      socket.off('stats:update');
+    };
+  }, []);
+
+  const handleStartSession = () => {
+    socket.emit('session:create', {
+      startDateTime: startDateTime || new Date().toISOString(),
+      previousResults: previousResults
+    });
+  };
+
+  const handlePredict = () => {
+    if (!sessionId) return;
+    
+    const now = new Date();
+    socket.emit('predict', {
+      sessionId,
+      date: now.toISOString().split('T')[0],
+      time: now.toTimeString().split(' ')[0],
+      feeling: parseInt(userProfile.feeling),
+      luckyWord: userProfile.luckyWord || 'lucky',
+      luckyNumber: parseInt(userProfile.luckyNumber) || null,
+      luckyColor: userProfile.luckyColor
+    });
+  };
+
+  const handleSubmitResult = (directNumber) => {
+    if (!sessionId) return;
+    
+    const number = directNumber !== undefined ? directNumber : parseInt(actualNumber);
+    if (isNaN(number) || number < 0 || number > 36) {
+      alert('0-36 사이의 숫자를 입력하세요!');
+      return;
+    }
+    
+    socket.emit('result:submit', {
+      sessionId,
+      number
+    });
+    
+    setActualNumber('');
+    setPrediction(null);
+  };
+
+  const handleSpin = () => {
+    setSpinning(true);
+    socket.emit('spin', {});
+  };
+
+  const togglePreviousResult = (num) => {
+    setPreviousResults(prev => [...prev, num]);
+  };
+
+  const removeLastResult = () => {
+    setPreviousResults(prev => prev.slice(0, -1));
+  };
+
+  const clearPreviousResults = () => {
+    setPreviousResults([]);
+  };
+
+  useEffect(() => {
+    if (sessionId) {
+      fetch(`http://localhost:6001/api/heatmap/${sessionId}`)
+        .then(res => res.json())
+        .then(data => setHeatmap(data))
+        .catch(err => console.error('Heatmap error:', err));
+    }
+  }, [sessionId, sessionData]);
+
+  if (currentView === 'start') {
+    return (
+      <div className="App">
+        <header className="App-header">
+          <h1>🎰 Universe Roulette</h1>
+          <p className="subtitle">우주의 신호로 룰렛을 예측하는 신비한 플랫폼</p>
+        </header>
+
+        <div className="container-center">
+          <div className="start-section card">
+            <h2>🚀 게임 시작하기</h2>
+            
+            <div className="input-group">
+              <label>
+                시작 날짜/시간 (옵션):
+                <input
+                  type="datetime-local"
+                  value={startDateTime}
+                  onChange={(e) => setStartDateTime(e.target.value)}
+                />
+              </label>
+            </div>
+
+            <div className="input-group">
+              <label>
+                📜 과거 게임 결과 등록 (중복 가능):
+                <div className="number-selector">
+                  <div className="number-grid">
+                    {Array.from({ length: 37 }, (_, i) => i).map(num => (
+                      <button
+                        key={num}
+                        className="number-btn"
+                        onClick={() => togglePreviousResult(num)}
+                        type="button"
+                      >
+                        {num}
+                      </button>
+                    ))}
+                  </div>
+                  <div className="selector-info">
+                    <p>등록된 순서 ({previousResults.length}개): </p>
+                    <div className="result-sequence">
+                      {previousResults.length > 0 ? (
+                        previousResults.map((num, idx) => (
+                          <span key={idx} className="sequence-number">
+                            {num}
+                          </span>
+                        ))
+                      ) : (
+                        <span className="empty-text">아직 등록된 숫자가 없습니다</span>
+                      )}
+                    </div>
+                    {previousResults.length > 0 && (
+                      <div className="button-group">
+                        <button 
+                          className="btn-undo" 
+                          onClick={removeLastResult}
+                          type="button"
+                        >
+                          ↩️ 마지막 삭제
+                        </button>
+                        <button 
+                          className="btn-clear" 
+                          onClick={clearPreviousResults}
+                          type="button"
+                        >
+                          🗑️ 전체 삭제
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                </div>
+                <small style={{display: 'block', marginTop: '8px', color: '#ffd700'}}>
+                  💡 이전에 실제로 나왔던 룰렛 숫자들을 순서대로 클릭하세요! (중복 가능)<br/>
+                  예: 5 → 12 → 5 → 23 (5가 두 번 나왔으면 두 번 클릭!)<br/>
+                  패턴 분석에 활용되어 더 정확한 예측이 가능합니다!
+                </small>
+              </label>
+            </div>
+
+            <button className="btn btn-start" onClick={handleStartSession}>
+              ✨ 게임 세션 시작하기
+            </button>
+          </div>
+
+          {stats && (
+            <div className="global-stats card">
+              <h2>📊 전체 통계</h2>
+              <div className="stats-grid">
+                <div className="stat-item">
+                  <span className="stat-label">총 게임</span>
+                  <span className="stat-value">{stats.totalGames}</span>
+                </div>
+                <div className="stat-item">
+                  <span className="stat-label">전체 세션</span>
+                  <span className="stat-value">{stats.totalSessions}</span>
+                </div>
+                <div className="stat-item">
+                  <span className="stat-label">활성 사용자</span>
+                  <span className="stat-value">{stats.activeUsers}</span>
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="App">
+      <header className="App-header">
+        <h1>🎰 Universe Roulette</h1>
+        <p className="subtitle">세션 ID: {sessionId?.substr(-8)}</p>
+      </header>
+
+      <div className="container">
+        <div className="prediction-section card">
+          <h2>🔮 우주의 계산</h2>
+          
+          <div className="input-group">
+            <label>
+              현재 기분 (1-10):
+              <input
+                type="range"
+                min="1"
+                max="10"
+                value={userProfile.feeling}
+                onChange={(e) => setUserProfile({...userProfile, feeling: e.target.value})}
+              />
+              <span className="value">{userProfile.feeling}</span>
+            </label>
+          </div>
+
+          <div className="input-group">
+            <label>
+              행운의 단어:
+              <input
+                type="text"
+                placeholder="행운의 단어를 입력하세요"
+                value={userProfile.luckyWord}
+                onChange={(e) => setUserProfile({...userProfile, luckyWord: e.target.value})}
+              />
+            </label>
+          </div>
+
+          <div className="input-group">
+            <label>
+              행운의 숫자 (0-36):
+              <input
+                type="number"
+                min="0"
+                max="36"
+                placeholder="행운의 숫자"
+                value={userProfile.luckyNumber}
+                onChange={(e) => setUserProfile({...userProfile, luckyNumber: e.target.value})}
+              />
+            </label>
+          </div>
+
+          <div className="input-group">
+            <label>
+              행운의 색깔:
+              <select 
+                value={userProfile.luckyColor}
+                onChange={(e) => setUserProfile({...userProfile, luckyColor: e.target.value})}
+              >
+                <option value="red">🔴 빨강</option>
+                <option value="blue">🔵 파랑</option>
+                <option value="green">🟢 초록</option>
+                <option value="yellow">🟡 노랑</option>
+                <option value="purple">🟣 보라</option>
+                <option value="orange">🟠 주황</option>
+                <option value="pink">🌸 분홍</option>
+                <option value="black">⚫ 검정</option>
+                <option value="white">⚪ 하양</option>
+              </select>
+            </label>
+          </div>
+
+          <button className="btn btn-predict" onClick={handlePredict}>
+            ✨ 우주 예측하기
+          </button>
+        </div>
+
+        {prediction && (
+          <div className="result-section card">
+            <h2>🌟 예측 결과</h2>
+            <div className="prediction-number">{prediction.predictedNumber}</div>
+            <p className="cosmic-score">우주 점수: {prediction.cosmicScore?.toFixed(2)}</p>
+            
+            <div className="prediction-details">
+              <h3>에너지 분석</h3>
+              <p>📅 날짜 에너지: {prediction.energyBreakdown?.dateEnergy}</p>
+              <p>⏰ 시간 바이오리듬: {prediction.energyBreakdown?.timeBiorhythm}</p>
+              <p>🎭 감정 주파수: {prediction.energyBreakdown?.emotionalFrequency}</p>
+              <p>✨ 행운 단어: {prediction.energyBreakdown?.luckyWordPower}</p>
+              <p>🔢 행운 숫자: {prediction.energyBreakdown?.luckyNumberBoost}</p>
+              <p>🎨 행운 색깔: {prediction.energyBreakdown?.luckyColorPower}</p>
+              <p>🌌 우주 위상: {prediction.energyBreakdown?.cosmicPhase}</p>
+              <p>💓 생체 리듬: {prediction.energyBreakdown?.biorhythm}</p>
+              <p>📊 패턴 분석: {prediction.energyBreakdown?.patternAnalysis}</p>
+            </div>
+
+            <div className="result-input highlight-box">
+              <h3>🎯 실제 게임에서 나온 숫자를 선택하세요!</h3>
+              <p className="instruction-text">룰렛에서 실제로 나온 숫자를 클릭하면 적중률을 계산합니다</p>
+              
+              <div className="quick-number-grid">
+                {Array.from({ length: 37 }, (_, i) => i).map(num => (
+                  <button
+                    key={num}
+                    className={`quick-number-btn ${prediction && prediction.predictedNumber === num ? 'predicted' : ''}`}
+                    onClick={() => handleSubmitResult(num)}
+                    type="button"
+                  >
+                    {num}
+                  </button>
+                ))}
+              </div>
+              
+              <div className="or-divider">또는</div>
+              
+              <div className="manual-input">
+                <input
+                  type="number"
+                  min="0"
+                  max="36"
+                  placeholder="직접 입력 (0-36)"
+                  value={actualNumber}
+                  onChange={(e) => setActualNumber(e.target.value)}
+                />
+                <button className="btn btn-submit" onClick={handleSubmitResult}>
+                  ✅ 실제 결과 등록하기
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        <div className="roulette-section card">
+          <h2>🎰 실시간 룰렛</h2>
+          <p className="small-text">진짜처럼 돌아가는 3D 룰렛!</p>
+          <RouletteWheel 
+            predictedNumber={prediction?.predictedNumber}
+            onSpinComplete={(num) => {
+              setResult({ number: num, color: 'black' });
+            }}
+          />
+        </div>
+
+        {sessionData && (
+          <div className="session-stats card">
+            <h2>📊 내 세션 통계</h2>
+            <div className="stats-grid">
+              <div className="stat-item">
+                <span className="stat-label">총 예측</span>
+                <span className="stat-value">{sessionData.totalPredictions || 0}</span>
+              </div>
+              <div className="stat-item">
+                <span className="stat-label">적중</span>
+                <span className="stat-value hit">{sessionData.hits || 0}</span>
+              </div>
+              <div className="stat-item">
+                <span className="stat-label">적중률</span>
+                <span className="stat-value">{(sessionData.accuracy || 0).toFixed(1)}%</span>
+              </div>
+            </div>
+            
+            {sessionData.actualResults && sessionData.actualResults.length > 0 && (
+              <div className="history-section">
+                <h3>📜 실제 나온 숫자 기록</h3>
+                <div className="result-history">
+                  {sessionData.actualResults.map((item, idx) => (
+                    <div key={idx} className="history-item">
+                      <span className="history-number">{item.number}</span>
+                      <span className="history-time">
+                        {new Date(item.timestamp).toLocaleTimeString('ko-KR', {
+                          hour: '2-digit',
+                          minute: '2-digit'
+                        })}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+
+        {heatmap.length > 0 && (
+          <div className="heatmap-section card">
+            <h2>🔥 내 히트맵</h2>
+            <div className="heatmap-grid">
+              {heatmap.slice(0, 37).map((item, idx) => {
+                const maxCount = Math.max(...heatmap.map(h => h.count), 1);
+                const intensity = item.count / maxCount;
+                return (
+                  <div
+                    key={idx}
+                    className="heatmap-cell"
+                    style={{
+                      backgroundColor: `rgba(255, 100, 100, ${intensity})`,
+                      color: intensity > 0.5 ? 'white' : 'black'
+                    }}
+                  >
+                    <div className="number">{item.number}</div>
+                    <div className="count">{item.count}</div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
+      </div>
+
+      <footer className="App-footer">
+        <p>✨ May the cosmic force be with you! ✨</p>
+        <button className="btn-small" onClick={() => {
+          setCurrentView('start');
+          setSessionId(null);
+          setPrediction(null);
+        }}>
+          🔄 새 세션 시작
+        </button>
+      </footer>
+    </div>
+  );
+}
+
+export default App;
