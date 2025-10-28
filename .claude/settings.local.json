@@ -2,7 +2,21 @@
   "permissions": {
     "allow": [
       "Bash(git init:*)",
-      "Bash(git add:*)"
+      "Bash(git add:*)",
+      "Bash(git config:*)",
+      "Bash(git commit -m \"$(cat <<''EOF''\n🎰 Initial commit: Universe Roulette prediction platform\n\n- Frontend: React 19 with real-time roulette wheel visualization\n- Backend: Node.js Express with Socket.io for real-time communication\n- Core Features:\n  * Cosmic prediction algorithm with 9 energy components\n  * Real-time game sessions with accuracy tracking\n  * Interactive 3D canvas roulette wheel\n  * Heatmap visualization and statistics\n  * Pattern analysis of previous results\n\n🔮 Ready for algorithm improvements and server deployment\n\n🤖 Generated with [Claude Code](https://claude.com/claude-code)\n\nCo-Authored-By: Claude <noreply@anthropic.com>\nEOF\n)\")",
+      "Bash(gh auth:*)",
+      "Bash(winget install:*)",
+      "Bash(where:*)",
+      "Bash(\"C:\\Program Files\\GitHub CLI\\gh.exe\" auth login)",
+      "Bash(\"C:\\Program Files\\GitHub CLI\\gh.exe\" auth login --web)",
+      "Bash(\"C:\\Program Files\\GitHub CLI\\gh.exe\" auth status)",
+      "Bash(\"C:\\Program Files\\GitHub CLI\\gh.exe\" repo create universe-roulette --public --description \"🎰 Universe Roulette: Cosmic prediction algorithm for roulette number forecasting with real-time visualization\" --clone=false)",
+      "Bash(git remote add:*)",
+      "Bash(git branch:*)",
+      "Bash(git push:*)",
+      "Bash(npm install:*)",
+      "Bash(npm start)"
     ],
     "deny": [],
     "ask": []

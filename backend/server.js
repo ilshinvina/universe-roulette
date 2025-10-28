@@ -5,7 +5,13 @@ const cors = require('cors');
 const helmet = require('helmet');
 const morgan = require('morgan');
 const mongoose = require('mongoose');
+const OpenAI = require('openai');
 require('dotenv').config();
+
+// OpenAI 초기화
+const openai = new OpenAI({
+  apiKey: process.env.OPENAI_API_KEY
+});
 
 const app = express();
 const server = http.createServer(app);
@@ -168,6 +174,189 @@ function calculateCosmicPrediction(data) {
   };
 }
 
+// AI 캐릭터 정의
+const aiPersonalities = {
+  cosmic_partner: {
+    name: "코스믹 파트너",
+    personality: "신비로운 우주의 현자로서 우주의 에너지와 별자리를 통해 예측합니다.",
+    style: "mystical"
+  },
+  data_buddy: {
+    name: "데이터 버디",
+    personality: "논리적이고 분석적인 탐정으로서 패턴과 통계를 통해 예측합니다.",
+    style: "analytical"
+  },
+  intuition_friend: {
+    name: "직감 친구",
+    personality: "직감과 감정을 중시하는 친구로서 느낌과 운을 통해 예측합니다.",
+    style: "intuitive"
+  }
+};
+
+// GPT API 호출 함수
+async function callGPT(prompt, maxTokens = 200) {
+  try {
+    if (!process.env.OPENAI_API_KEY) {
+      console.log('OpenAI API 키가 설정되지 않음 - 기본 AI 예측 사용');
+      return generateFallbackAIPrediction();
+    }
+
+    const response = await openai.chat.completions.create({
+      model: process.env.OPENAI_MODEL || 'gpt-4o-mini',
+      messages: [{ role: 'user', content: prompt }],
+      max_tokens: maxTokens,
+      temperature: 0.7
+    });
+
+    return response.choices[0].message.content;
+  } catch (error) {
+    console.error('GPT API 오류:', error);
+    return generateFallbackAIPrediction();
+  }
+}
+
+// OpenAI API 실패시 기본 AI 예측
+function generateFallbackAIPrediction() {
+  const numbers = [];
+  const count = Math.floor(Math.random() * 3) + 1; // 1-3개
+
+  while (numbers.length < count) {
+    const num = Math.floor(Math.random() * 37);
+    if (!numbers.includes(num)) {
+      numbers.push(num);
+    }
+  }
+
+  return JSON.stringify({
+    numbers: numbers,
+    count: count,
+    reasoning: "우주의 에너지와 데이터 분석을 통해 이 숫자들을 선택했습니다!",
+    confidence: Math.floor(Math.random() * 30) + 60
+  });
+}
+
+// AI 예측 생성
+async function getAIPredictions(userData, aiPersonalityKey = 'cosmic_partner') {
+  const personality = aiPersonalities[aiPersonalityKey] || aiPersonalities.cosmic_partner;
+
+  const prompt = `
+당신은 "${personality.name}"입니다. ${personality.personality}
+
+룰렛 게임에서 1~3개의 숫자를 예측해야 합니다.
+사용자 정보:
+- 감정 상태: ${userData.feeling}/10
+- 럭키 워드: ${userData.luckyWord}
+- 럭키 넘버: ${userData.luckyNumber}
+- 럭키 컬러: ${userData.luckyColor}
+- 이전 결과들: ${userData.previousResults?.slice(-10)?.join(', ') || '없음'}
+
+다음 JSON 형식으로만 답변해주세요:
+{
+  "numbers": [7, 23, 14],
+  "count": 3,
+  "reasoning": "이런 이유로 이 숫자들을 선택했습니다...",
+  "confidence": 75
+}
+
+사용자와 친근하게 경쟁하는 톤으로 설명해주세요!
+  `;
+
+  try {
+    const response = await callGPT(prompt);
+    const parsed = JSON.parse(response);
+
+    // 검증
+    if (!Array.isArray(parsed.numbers) || parsed.numbers.length === 0 || parsed.numbers.length > 3) {
+      throw new Error('잘못된 숫자 배열');
+    }
+
+    // 숫자 범위 확인 (0-36)
+    const validNumbers = parsed.numbers.filter(n => n >= 0 && n <= 36);
+    if (validNumbers.length !== parsed.numbers.length) {
+      throw new Error('잘못된 숫자 범위');
+    }
+
+    return {
+      ...parsed,
+      numbers: validNumbers,
+      personality: personality.name
+    };
+  } catch (error) {
+    console.error('AI 예측 파싱 오류:', error);
+    return JSON.parse(generateFallbackAIPrediction());
+  }
+}
+
+// 점수 계산 함수
+function calculateRoundScore(userPreds, aiPreds, actualResult) {
+  const userHit = userPreds.includes(actualResult);
+  const aiHit = aiPreds.includes(actualResult);
+
+  // 가장 가까운 거리 계산 (룰렛은 원형이므로 양방향 거리 고려)
+  function getClosestDistance(predictions, actual) {
+    return Math.min(...predictions.map(pred => {
+      const diff = Math.abs(pred - actual);
+      return Math.min(diff, 37 - diff); // 원형 거리
+    }));
+  }
+
+  const userCloseness = getClosestDistance(userPreds, actualResult);
+  const aiCloseness = getClosestDistance(aiPreds, actualResult);
+
+  // 승자 결정
+  let winner = 'tie';
+  if (userHit && !aiHit) {
+    winner = 'user';
+  } else if (aiHit && !userHit) {
+    winner = 'ai';
+  } else if (!userHit && !aiHit) {
+    if (userCloseness < aiCloseness) {
+      winner = 'user';
+    } else if (aiCloseness < userCloseness) {
+      winner = 'ai';
+    }
+  }
+
+  // 점수 계산
+  let userPoints = 0;
+  let aiPoints = 0;
+
+  if (userHit) userPoints += 10;
+  if (aiHit) aiPoints += 10;
+
+  // 거리 기반 보너스 점수
+  userPoints += Math.max(0, 5 - userCloseness);
+  aiPoints += Math.max(0, 5 - aiCloseness);
+
+  return {
+    userHit,
+    aiHit,
+    userCloseness,
+    aiCloseness,
+    winner,
+    points: { user: userPoints, ai: aiPoints }
+  };
+}
+
+// 게임 세션에 경쟁 데이터 추가
+function initializeCompetitionData(session) {
+  if (!session.competition) {
+    session.competition = {
+      rounds: [],
+      totalScore: { user: 0, ai: 0 },
+      stats: {
+        userWins: 0,
+        aiWins: 0,
+        ties: 0,
+        userHits: 0,
+        aiHits: 0,
+        totalRounds: 0
+      }
+    };
+  }
+  return session;
+}
+
 // API 라우트
 app.get('/health', (req, res) => {
   res.json({ status: 'OK', message: '서버가 정상 작동 중입니다!' });
@@ -324,6 +513,162 @@ io.on('connection', (socket) => {
         color: color
       });
     }, 2000);
+  });
+
+  // 새로운 경쟁 모드 이벤트들
+  socket.on('competition:start', async (data) => {
+    const { sessionId, userPredictions, aiPersonality = 'cosmic_partner' } = data;
+    const session = gameSessions.get(sessionId);
+
+    if (!session) {
+      return socket.emit('error', { message: '세션을 찾을 수 없습니다.' });
+    }
+
+    // 세션에 경쟁 데이터 초기화
+    initializeCompetitionData(session);
+
+    try {
+      // AI 예측 생성
+      const aiPrediction = await getAIPredictions({
+        feeling: session.userProfile.feeling,
+        luckyWord: session.userProfile.luckyWord,
+        luckyNumber: session.userProfile.luckyNumber,
+        luckyColor: session.userProfile.luckyColor,
+        previousResults: session.previousResults
+      }, aiPersonality);
+
+      // 라운드 데이터 생성
+      const roundData = {
+        roundNumber: session.competition.rounds.length + 1,
+        userPredictions: userPredictions,
+        aiPredictions: aiPrediction.numbers,
+        aiReasoning: aiPrediction.reasoning,
+        aiConfidence: aiPrediction.confidence,
+        aiPersonality: aiPrediction.personality,
+        timestamp: new Date().toISOString(),
+        actualResult: null,
+        score: null
+      };
+
+      session.competition.rounds.push(roundData);
+
+      socket.emit('competition:predictions-ready', {
+        round: roundData,
+        userPredictions: userPredictions,
+        aiPredictions: aiPrediction.numbers,
+        aiReasoning: aiPrediction.reasoning,
+        aiConfidence: aiPrediction.confidence,
+        aiPersonality: aiPrediction.personality
+      });
+
+      console.log('🎯 경쟁 라운드 시작:', {
+        user: userPredictions,
+        ai: aiPrediction.numbers
+      });
+
+    } catch (error) {
+      console.error('경쟁 모드 오류:', error);
+      socket.emit('error', { message: '경쟁 모드 시작 중 오류가 발생했습니다.' });
+    }
+  });
+
+  socket.on('competition:result', (data) => {
+    const { sessionId, actualResult } = data;
+    const session = gameSessions.get(sessionId);
+
+    if (!session || !session.competition || session.competition.rounds.length === 0) {
+      return socket.emit('error', { message: '활성 경쟁 라운드를 찾을 수 없습니다.' });
+    }
+
+    // 최신 라운드 가져오기
+    const currentRound = session.competition.rounds[session.competition.rounds.length - 1];
+
+    if (currentRound.actualResult !== null) {
+      return socket.emit('error', { message: '이미 결과가 기록된 라운드입니다.' });
+    }
+
+    // 점수 계산
+    const score = calculateRoundScore(
+      currentRound.userPredictions,
+      currentRound.aiPredictions,
+      actualResult
+    );
+
+    // 라운드 결과 업데이트
+    currentRound.actualResult = actualResult;
+    currentRound.score = score;
+
+    // 총 점수 업데이트
+    session.competition.totalScore.user += score.points.user;
+    session.competition.totalScore.ai += score.points.ai;
+
+    // 통계 업데이트
+    const stats = session.competition.stats;
+    stats.totalRounds++;
+
+    if (score.winner === 'user') stats.userWins++;
+    else if (score.winner === 'ai') stats.aiWins++;
+    else stats.ties++;
+
+    if (score.userHit) stats.userHits++;
+    if (score.aiHit) stats.aiHits++;
+
+    // 정확도 계산
+    const userAccuracy = stats.totalRounds > 0 ? (stats.userHits / stats.totalRounds * 100).toFixed(1) : 0;
+    const aiAccuracy = stats.totalRounds > 0 ? (stats.aiHits / stats.totalRounds * 100).toFixed(1) : 0;
+
+    socket.emit('competition:round-result', {
+      roundResult: {
+        round: currentRound.roundNumber,
+        actualResult: actualResult,
+        userPredictions: currentRound.userPredictions,
+        aiPredictions: currentRound.aiPredictions,
+        userHit: score.userHit,
+        aiHit: score.aiHit,
+        userCloseness: score.userCloseness,
+        aiCloseness: score.aiCloseness,
+        winner: score.winner,
+        points: score.points
+      },
+      totalScore: session.competition.totalScore,
+      stats: {
+        ...stats,
+        userAccuracy: parseFloat(userAccuracy),
+        aiAccuracy: parseFloat(aiAccuracy)
+      }
+    });
+
+    console.log('🏆 경쟁 라운드 결과:', {
+      winner: score.winner,
+      userHit: score.userHit,
+      aiHit: score.aiHit,
+      points: score.points
+    });
+  });
+
+  socket.on('competition:get-stats', (data) => {
+    const { sessionId } = data;
+    const session = gameSessions.get(sessionId);
+
+    if (!session) {
+      return socket.emit('error', { message: '세션을 찾을 수 없습니다.' });
+    }
+
+    initializeCompetitionData(session);
+
+    const stats = session.competition.stats;
+    const userAccuracy = stats.totalRounds > 0 ? (stats.userHits / stats.totalRounds * 100).toFixed(1) : 0;
+    const aiAccuracy = stats.totalRounds > 0 ? (stats.aiHits / stats.totalRounds * 100).toFixed(1) : 0;
+
+    socket.emit('competition:stats', {
+      totalScore: session.competition.totalScore,
+      stats: {
+        ...stats,
+        userAccuracy: parseFloat(userAccuracy),
+        aiAccuracy: parseFloat(aiAccuracy)
+      },
+      recentRounds: session.competition.rounds.slice(-5) // 최근 5라운드
+    });
   });
 
   socket.on('disconnect', () => {
