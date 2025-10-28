@@ -158,18 +158,21 @@ function App() {
 
   const handleSubmitResult = (directNumber) => {
     if (!sessionId) return;
-    
+
     const number = directNumber !== undefined ? directNumber : parseInt(actualNumber);
     if (isNaN(number) || number < 0 || number > 36) {
       alert('0-36 사이의 숫자를 입력하세요!');
       return;
     }
-    
+
     socket.emit('result:submit', {
       sessionId,
       number
     });
-    
+
+    // 🎯 중요: previousResults에 새 결과 추가 (실시간 누적)
+    setPreviousResults(prev => [...prev, number]);
+
     setActualNumber('');
     setPrediction(null);
   };
@@ -229,6 +232,9 @@ function App() {
       sessionId,
       actualResult: number
     });
+
+    // 🎯 중요: previousResults에 새 결과 추가 (실시간 누적) - 경쟁 모드도 동일하게 적용
+    setPreviousResults(prev => [...prev, number]);
 
     setActualNumber('');
   };
@@ -608,6 +614,49 @@ function App() {
               <p>📊 패턴 분석: {prediction.energyBreakdown?.patternAnalysis}</p>
             </div>
 
+            {/* 🎯 상세 패턴 분석 정보 */}
+            {prediction.patternDetails && (
+              <div className="pattern-details">
+                <h3>🔍 패턴 분석 인사이트</h3>
+                <div className="pattern-grid">
+                  <div className="pattern-item">
+                    <span className="pattern-label">📈 최근 평균</span>
+                    <span className="pattern-value">{prediction.patternDetails.recentAverage}</span>
+                  </div>
+                  <div className="pattern-item">
+                    <span className="pattern-label">📊 분석 데이터</span>
+                    <span className="pattern-value">{prediction.patternDetails.totalHistorySize}개</span>
+                  </div>
+                  <div className="pattern-item">
+                    <span className="pattern-label">🔥 예측 상태</span>
+                    <span className={`pattern-value ${prediction.patternDetails.isHotNumber ? 'hot' : prediction.patternDetails.isColdNumber ? 'cold' : 'neutral'}`}>
+                      {prediction.patternDetails.isHotNumber ? '🔥 핫 넘버' :
+                       prediction.patternDetails.isColdNumber ? '❄️ 콜드 넘버' : '⚖️ 중성'}
+                    </span>
+                  </div>
+                </div>
+
+                <div className="hot-cold-numbers">
+                  <div className="number-group">
+                    <h4>🔥 핫 넘버 (자주 나온 숫자)</h4>
+                    <div className="number-list">
+                      {prediction.patternDetails.hotNumbers?.map(num => (
+                        <span key={num} className="number-badge hot">{num}</span>
+                      ))}
+                    </div>
+                  </div>
+                  <div className="number-group">
+                    <h4>❄️ 콜드 넘버 (적게 나온 숫자)</h4>
+                    <div className="number-list">
+                      {prediction.patternDetails.coldNumbers?.map(num => (
+                        <span key={num} className="number-badge cold">{num}</span>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+              </div>
+            )}
+
             <div className="result-input highlight-box">
               <h3>🎯 실제 게임에서 나온 숫자를 선택하세요!</h3>
               <p className="instruction-text">룰렛에서 실제로 나온 숫자를 클릭하면 적중률을 계산합니다</p>
@@ -828,27 +877,69 @@ function App() {
                 <span className="stat-value">{(sessionData.accuracy || 0).toFixed(1)}%</span>
               </div>
             </div>
-            
-            {sessionData.actualResults && sessionData.actualResults.length > 0 && (
-              <div className="history-section">
-                <h3>📜 실제 나온 숫자 기록</h3>
-                <div className="result-history">
-                  {sessionData.actualResults.map((item, idx) => (
-                    <div key={idx} className="history-item">
-                      <span className="history-number">{item.number}</span>
-                      <span className="history-time">
-                        {new Date(item.timestamp).toLocaleTimeString('ko-KR', {
-                          hour: '2-digit',
-                          minute: '2-digit'
-                        })}
-                      </span>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            )}
           </div>
         )}
+
+        {/* 🎯 실시간 게임 히스토리 */}
+        <div className="game-history card">
+          <h2>🎯 실시간 게임 히스토리</h2>
+          <p className="small-text">예측 vs 실제 결과의 누적 기록</p>
+
+          <div className="history-stats">
+            <div className="stat-item">
+              <span className="stat-label">전체 게임</span>
+              <span className="stat-value">{previousResults.length}</span>
+            </div>
+            <div className="stat-item">
+              <span className="stat-label">초기 데이터</span>
+              <span className="stat-value">{sessionData?.initialResultsCount || 0}</span>
+            </div>
+            <div className="stat-item">
+              <span className="stat-label">세션 중 추가</span>
+              <span className="stat-value">{Math.max(0, previousResults.length - (sessionData?.initialResultsCount || 0))}</span>
+            </div>
+          </div>
+
+          {previousResults.length > 0 ? (
+            <div className="history-section">
+              <h3>📜 숫자 기록 ({previousResults.length}개)</h3>
+              <div className="result-history-grid">
+                {previousResults.map((num, idx) => (
+                  <div key={idx} className="history-item-grid">
+                    <span className="history-index">#{idx + 1}</span>
+                    <span className="history-number">{num}</span>
+                    <span className="history-source">
+                      {idx < (sessionData?.initialResultsCount || 0) ? '📥 초기' : '🎮 게임'}
+                    </span>
+                  </div>
+                ))}
+              </div>
+
+              <div className="pattern-analysis-preview">
+                <h4>📊 간단한 패턴 분석</h4>
+                <div className="pattern-stats">
+                  <div>가장 자주 나온 숫자: <strong>{
+                    previousResults.length > 0 ?
+                    [...new Set(previousResults)]
+                      .map(num => ({ num, count: previousResults.filter(r => r === num).length }))
+                      .sort((a, b) => b.count - a.count)[0]?.num || 'N/A'
+                    : 'N/A'
+                  }</strong></div>
+                  <div>마지막 5개: <strong>{previousResults.slice(-5).join(' → ')}</strong></div>
+                  <div>홀수/짝수: <strong>
+                    {previousResults.filter(n => n % 2 === 1).length} / {previousResults.filter(n => n % 2 === 0 && n !== 0).length}
+                    {previousResults.filter(n => n === 0).length > 0 ? ` (0: ${previousResults.filter(n => n === 0).length})` : ''}
+                  </strong></div>
+                </div>
+              </div>
+            </div>
+          ) : (
+            <div className="empty-history">
+              <p>🎲 아직 게임 결과가 없습니다</p>
+              <small>실제 룰렛 결과를 입력하면 여기에 누적됩니다!</small>
+            </div>
+          )}
+        </div>
 
         {heatmap.length > 0 && (
           <div className="heatmap-section card">

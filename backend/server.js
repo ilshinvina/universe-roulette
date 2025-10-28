@@ -56,6 +56,7 @@ class GameSession {
     this.sessionId = sessionId;
     this.startDateTime = startDateTime;
     this.previousResults = previousResults;
+    this.initialResultsCount = previousResults.length; // 🎯 초기 결과 개수 추적
     this.predictions = [];
     this.actualResults = [];
     this.userProfile = {
@@ -87,18 +88,21 @@ class GameSession {
       number,
       timestamp: new Date()
     });
-    
+
+    // 🎯 중요: previousResults에 새 결과 추가 (패턴 분석용)
+    this.previousResults.push(number);
+
     this.heatmap[number].count++;
-    
+
     const lastPrediction = this.predictions[this.predictions.length - 1];
     if (lastPrediction && lastPrediction.number === number) {
       this.stats.hits++;
     }
-    
-    this.stats.accuracy = this.stats.totalPredictions > 0 
-      ? (this.stats.hits / this.stats.totalPredictions * 100) 
+
+    this.stats.accuracy = this.stats.totalPredictions > 0
+      ? (this.stats.hits / this.stats.totalPredictions * 100)
       : 0;
-    
+
     globalStats.totalGames++;
     if (lastPrediction && lastPrediction.number === number) {
       globalStats.allTimeHits++;
@@ -115,6 +119,7 @@ class GameSession {
       sessionId: this.sessionId,
       startDateTime: this.startDateTime,
       previousResults: this.previousResults,
+      initialResultsCount: this.initialResultsCount, // 🎯 초기 결과 개수를 프론트엔드에 전달
       totalPredictions: this.stats.totalPredictions,
       hits: this.stats.hits,
       accuracy: this.stats.accuracy,
@@ -146,9 +151,61 @@ function calculateCosmicPrediction(data) {
   const biorhythm = Math.sin(now.getTime() / 100000) * 100;
   
   let patternAnalysis = 0;
+  let patternDetails = {
+    recentAverage: 0,
+    hotNumbers: [],
+    coldNumbers: [],
+    streakAnalysis: 0,
+    sectorBalance: 0
+  };
+
   if (previousResults && previousResults.length > 0) {
+    // 🎯 개선된 패턴 분석 알고리즘
+
+    // 1. 최근 평균 (기존 로직 유지)
     const recentNumbers = previousResults.slice(-10);
-    patternAnalysis = recentNumbers.reduce((sum, n) => sum + n, 0) / recentNumbers.length;
+    const recentAverage = recentNumbers.reduce((sum, n) => sum + n, 0) / recentNumbers.length;
+    patternDetails.recentAverage = recentAverage;
+
+    // 2. 전체 데이터에서 핫/콜드 숫자 분석
+    const frequency = {};
+    for (let i = 0; i <= 36; i++) frequency[i] = 0;
+    previousResults.forEach(num => frequency[num]++);
+
+    const sortedByFreq = Object.entries(frequency)
+      .map(([num, count]) => ({ num: parseInt(num), count }))
+      .sort((a, b) => b.count - a.count);
+
+    patternDetails.hotNumbers = sortedByFreq.slice(0, 5).map(item => item.num);
+    patternDetails.coldNumbers = sortedByFreq.slice(-5).map(item => item.num);
+
+    // 3. 연속 패턴 분석 (마지막 5개 숫자의 증감 패턴)
+    if (previousResults.length >= 3) {
+      const last5 = previousResults.slice(-5);
+      let streakScore = 0;
+      for (let i = 1; i < last5.length; i++) {
+        const diff = last5[i] - last5[i-1];
+        if (Math.abs(diff) < 5) streakScore += 10; // 가까운 숫자 연속
+        if (diff > 0) streakScore += 5; // 증가 패턴
+      }
+      patternDetails.streakAnalysis = streakScore;
+    }
+
+    // 4. 섹터 밸런스 (0-12, 13-24, 25-36)
+    const sectors = [0, 0, 0];
+    recentNumbers.forEach(num => {
+      if (num >= 0 && num <= 12) sectors[0]++;
+      else if (num >= 13 && num <= 24) sectors[1]++;
+      else sectors[2]++;
+    });
+    const maxSector = Math.max(...sectors);
+    const minSector = Math.min(...sectors);
+    patternDetails.sectorBalance = maxSector - minSector;
+
+    // 최종 패턴 점수 계산 (predictedNumber는 아직 계산되지 않았으므로 제외)
+    patternAnalysis = recentAverage +
+                    patternDetails.streakAnalysis * 0.5 +
+                    patternDetails.sectorBalance * 2;
   }
   
   let cosmicScore = dateEnergy + timeBiorhythm + emotionalFrequency + 
@@ -170,6 +227,17 @@ function calculateCosmicPrediction(data) {
       cosmicPhase: cosmicPhase.toFixed(2),
       biorhythm: biorhythm.toFixed(2),
       patternAnalysis: patternAnalysis.toFixed(2)
+    },
+    // 🎯 상세한 패턴 분석 정보 추가
+    patternDetails: {
+      recentAverage: patternDetails.recentAverage.toFixed(2),
+      hotNumbers: patternDetails.hotNumbers,
+      coldNumbers: patternDetails.coldNumbers,
+      streakAnalysis: patternDetails.streakAnalysis,
+      sectorBalance: patternDetails.sectorBalance,
+      totalHistorySize: previousResults ? previousResults.length : 0,
+      isHotNumber: patternDetails.hotNumbers.includes(predictedNumber),
+      isColdNumber: patternDetails.coldNumbers.includes(predictedNumber)
     }
   };
 }
