@@ -1,5 +1,6 @@
 import React, { useRef, useEffect, useState } from 'react';
 import './RouletteWheel.css';
+import soundManager from '../utils/SoundManager';
 
 const RouletteWheel = ({ predictedNumber, onSpinComplete }) => {
   const canvasRef = useRef(null);
@@ -172,18 +173,22 @@ const RouletteWheel = ({ predictedNumber, onSpinComplete }) => {
     animate();
     
     // 스핀 시작 함수를 window에 등록
-    window.startRouletteSpin = (targetNum) => {
+    window.startRouletteSpin = async (targetNum) => {
       if (spinning) return;
-      
+
       spinning = true;
       setIsSpinning(true);
       setResult(null);
       targetNumber = targetNum;
-      
+
       spinSpeed = 0.3 + Math.random() * 0.1;
       ballSpeed = 0.4 + Math.random() * 0.15;
       ballRadius = radius - 10;
       ballAngle = Math.random() * Math.PI * 2;
+
+      // 🎵 룰렛 사운드 시퀀스 시작
+      const spinDuration = 4 + Math.random() * 2; // 4-6초
+      soundManager.playRouletteSequence(spinDuration);
     };
     
     return () => {
@@ -195,6 +200,8 @@ const RouletteWheel = ({ predictedNumber, onSpinComplete }) => {
   
   const handleSpin = () => {
     if (window.startRouletteSpin) {
+      // 🎵 클릭 사운드
+      soundManager.playClick();
       window.startRouletteSpin();
     }
   };

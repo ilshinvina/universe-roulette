@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import io from 'socket.io-client';
 import './App.css';
 import RouletteWheel from './components/RouletteWheel';
+import soundManager from './utils/SoundManager';
 
 const socket = io('http://localhost:6001');
 
@@ -49,6 +50,10 @@ function App() {
   });
   const [roundResult, setRoundResult] = useState(null);
 
+  // 사운드 상태
+  const [isSoundMuted, setIsSoundMuted] = useState(false);
+  const [soundVolume, setSoundVolume] = useState(0.5);
+
   useEffect(() => {
     fetch('http://localhost:6001/api/stats')
       .then(res => res.json())
@@ -68,6 +73,12 @@ function App() {
 
     socket.on('result:recorded', (data) => {
       setSessionData(prev => ({ ...prev, ...data.stats }));
+
+      // 🎵 승리 시 사운드 재생
+      if (data.isHit) {
+        soundManager.playVictory();
+      }
+
       alert(data.isHit ? '🎉 적중! 대박!' : '😅 아쉽네요!');
     });
 
@@ -94,6 +105,11 @@ function App() {
         totalScore: data.totalScore,
         stats: data.stats
       });
+
+      // 🎵 경쟁 모드 승리 사운드
+      if (data.roundResult.userHit || data.roundResult.winner === 'user') {
+        soundManager.playVictory();
+      }
     });
 
     socket.on('competition:stats', (data) => {
@@ -115,7 +131,10 @@ function App() {
     };
   }, []);
 
-  const handleStartSession = () => {
+  const handleStartSession = async () => {
+    // 🎵 사운드 시스템 초기화 (사용자 상호작용 후)
+    await soundManager.initialize();
+
     socket.emit('session:create', {
       startDateTime: startDateTime || new Date().toISOString(),
       previousResults: previousResults
@@ -226,6 +245,27 @@ function App() {
     if (!sessionId) return;
 
     socket.emit('competition:get-stats', { sessionId });
+  };
+
+  // 사운드 컨트롤 함수들
+  const toggleSound = async () => {
+    if (!soundManager.isInitialized) {
+      await soundManager.initialize();
+    }
+    const newMutedState = soundManager.toggleMute();
+    setIsSoundMuted(newMutedState);
+  };
+
+  const handleVolumeChange = (newVolume) => {
+    setSoundVolume(newVolume);
+    soundManager.setMasterVolume(newVolume);
+  };
+
+  const playTestSound = async () => {
+    if (!soundManager.isInitialized) {
+      await soundManager.initialize();
+    }
+    soundManager.playClick();
   };
 
   useEffect(() => {
@@ -407,6 +447,32 @@ function App() {
       <header className="App-header">
         <h1>🎰 Universe Roulette</h1>
         <p className="subtitle">세션 ID: {sessionId?.substr(-8)}</p>
+
+        {/* 사운드 컨트롤 */}
+        <div className="sound-controls">
+          <button
+            className={`sound-toggle ${isSoundMuted ? 'muted' : ''}`}
+            onClick={toggleSound}
+            title={isSoundMuted ? '사운드 켜기' : '사운드 끄기'}
+          >
+            {isSoundMuted ? '🔇' : '🔊'}
+          </button>
+          <div className="volume-control">
+            <span>🔉</span>
+            <input
+              type="range"
+              min="0"
+              max="1"
+              step="0.1"
+              value={soundVolume}
+              onChange={(e) => handleVolumeChange(parseFloat(e.target.value))}
+              disabled={isSoundMuted}
+            />
+            <button onClick={playTestSound} className="test-sound" title="테스트 사운드">
+              🎵
+            </button>
+          </div>
+        </div>
       </header>
 
       <div className="container">
